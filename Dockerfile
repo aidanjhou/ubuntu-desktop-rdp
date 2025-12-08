@@ -1,34 +1,72 @@
-FROM ubuntu:24.04
+# Build xrdp pulseaudio modules in builder container
+# See https://github.com/neutrinolabs/pulseaudio-module-xrdp/wiki/README
+ARG TAG=24.04
+FROM ubuntu:$TAG AS builder
 
-# 避免交互提示
-ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && \
+    DEBIAN_FRONTEND="noninteractive" apt-get install -y --no-install-recommends \
+        autoconf \
+        build-essential \
+        ca-certificates \
+        dpkg-dev \
+        libpulse-dev \
+        lsb-release \
+        git \
+        libtool \
+        libltdl-dev \
+        sudo && \
+    rm -rf /var/lib/apt/lists/*
 
-# 安装 Lubuntu 桌面、XRDP、DBus、sudo、wget
-RUN apt update && \
-    apt install -y lubuntu-desktop xrdp dbus-x11 sudo wget curl unzip && \
-    adduser xrdp ssl-cert
+RUN git clone https://github.com/neutrinolabs/pulseaudio-module-xrdp.git /pulseaudio-module-xrdp
+WORKDIR /pulseaudio-module-xrdp
+RUN scripts/install_pulseaudio_sources_apt.sh && \
+    ./bootstrap && \
+    ./configure PULSE_DIR=$HOME/pulseaudio.src && \
+    make && \
+    make install DESTDIR=/tmp/install
 
-# 创建用户 admin
-RUN useradd -m admin && \
-    echo "admin:admin" | chpasswd && \
-    usermod -aG sudo admin
 
-# 修复 XRDP session
-RUN echo lxqt-session > /home/admin/.xsession && \
-    chown admin:admin /home/admin/.xsession && \
-    echo "export XDG_CURRENT_DESKTOP=lxqt" >> /home/admin/.xsession && \
-    echo "export DESKTOP_SESSION=lxqt" >> /home/admin/.xsession && \
-    echo "export XDG_SESSION_DESKTOP=lxqt" >> /home/admin/.xsession
+# Build the final image
+FROM ubuntu:$TAG
 
-# 安装 Firefox DEB（避免 Snap）
-RUN wget -O /tmp/firefox.tar.bz2 "https://download.mozilla.org/?product=firefox-latest&os=linux64&lang=en-US" && \
-    tar -xjf /tmp/firefox.tar.bz2 -C /opt/ && \
-    ln -s /opt/firefox/firefox /usr/local/bin/firefox
+RUN apt-get update && \
+    DEBIAN_FRONTEND="noninteractive" apt-get install -y --no-install-recommends \
+        dbus-x11 \
+        git \
+        locales \
+        pavucontrol \
+        pulseaudio \
+        pulseaudio-utils \
+        software-properties-common \
+        sudo \
+        vim \
+        x11-xserver-utils \
+        xfce4 \
+        xfce4-goodies \
+        xfce4-pulseaudio-plugin \
+        xorgxrdp \
+        xrdp \
+        xubuntu-icon-theme && \
+    add-apt-repository -y ppa:mozillateam/ppa && \
+    echo "Package: *"  > /etc/apt/preferences.d/mozilla-firefox && \
+    echo "Pin: release o=LP-PPA-mozillateam" >> /etc/apt/preferences.d/mozilla-firefox && \
+    echo "Pin-Priority: 1001" >> /etc/apt/preferences.d/mozilla-firefox && \
+    apt-get update && \
+    DEBIAN_FRONTEND="noninteractive" apt-get install -y --no-install-recommends firefox && \
+    DEBIAN_FRONTEND="noninteractive" apt-get install -y --no-install-recommends \
+        # Chinese fonts
+        fonts-noto-cjk \
+        fonts-wqy-zenhei \
+        fonts-wqy-microhei \
+        ttf-wqy-zenhei && \
+    rm -rf /var/lib/apt/lists/* && \
+    deluser --remove-home ubuntu && \
+    locale-gen en_US.UTF-8
 
-# 暴露 RDP 端口
-EXPOSE 3389
+COPY --from=builder /tmp/install /
+RUN sed -i 's|^Exec=.*|Exec=/usr/bin/pulseaudio|' /etc/xdg/autostart/pulseaudio-xrdp.desktop
 
-# 启动 DBus + XRDP + sesman，保持容器运行
-CMD /usr/bin/dbus-launch --exit-with-session /usr/sbin/xrdp-sesman & \
-    /usr/sbin/xrdp -nodaemon & \
-    tail -f /dev/null
+ENV LANG=en_US.UTF-8
+COPY entrypoint.sh /usr/bin/entrypoint
+EXPOSE 3389/tcp
+ENTRYPOINT ["/usr/bin/entrypoint"]
