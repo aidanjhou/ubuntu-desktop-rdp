@@ -1,25 +1,28 @@
+# 基础镜像
 FROM ubuntu:24.04
 
-# Install desktop environment and xrdp
+# 设置非交互模式
+ENV DEBIAN_FRONTEND=noninteractive
+
+# 安装 XFCE 桌面、xrdp 和浏览器
 RUN apt-get update && \
-    DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    xfce4 xfce4-terminal xrdp sudo wget curl && \
+    apt-get install -y xfce4 xfce4-terminal xrdp firefox sudo wget curl && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-# Set root password
-RUN echo "root:root" | chpasswd
+# 创建 admin 用户并设置密码
+RUN useradd -m -s /bin/bash admin && \
+    echo "admin:admin" | chpasswd && \
+    usermod -aG sudo admin
 
-# Set password to expired, force password change on first login
-RUN chage -d 0 root
+# 配置 xrdp 使用 XFCE
+RUN echo "startxfce4" > /home/admin/.xsession && \
+    chown admin:admin /home/admin/.xsession
 
-# Configure xrdp to use XFCE
-RUN echo "startxfce4" > /root/.xsession
-
-# Allow root login in xrdp
+# 允许密码登录
 RUN sed -i 's/^\(#auth\).*pam_securetty.so$/#auth       required pam_securetty.so/' /etc/pam.d/xrdp-sesman
 
-# Expose RDP port
+# 暴露 RDP 端口
 EXPOSE 3389
 
-# Start xrdp
-CMD ["/usr/sbin/xrdp-sesman", "-nodaemon"]
+# 启动 xrdp 服务
+CMD ["/usr/sbin/xrdp", "-nodaemon"]
